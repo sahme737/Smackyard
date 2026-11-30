@@ -203,6 +203,7 @@ function LevelManager.startLevel(player: Player, level: number): boolean
 
 	session.level = level
 	session.lastHeavy = -math.huge
+	session.lastUppercut = -math.huge
 	session.lastDodge = -math.huge
 	PlayerSessions.setHp(session, session.maxHp)
 	player:SetAttribute("Level", level)
@@ -223,6 +224,7 @@ function LevelManager.startLevel(player: Player, level: number): boolean
 	local arena = session.arena
 	Remotes.IntroStart:FireClient(player, level, enemy.rig.model, {
 		center = arena.center,
+		playerSpawn = arena.playerSpawn,
 		doorPosition = arena.doorPosition,
 		playerSide = arena.playerSide,
 		enemyMark = arena.enemyMark.Position,
@@ -306,7 +308,7 @@ local function onPlayerDefeated(session: Session)
 	if session.enemy then
 		EnemyAI.celebrate(session.enemy)
 	end
-	task.delay(1.6, function()
+	task.delay(2.8, function()
 		if session.token ~= token or session.state ~= "Defeat" then
 			return
 		end

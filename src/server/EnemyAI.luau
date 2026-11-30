@@ -42,7 +42,7 @@ export type Enemy = {
 }
 
 export type HitInfo = {
-	kind: "Light" | "Heavy",
+	kind: "Light" | "Heavy" | "Uppercut",
 	damage: number,
 	knockbackStuds: number,
 	fromPosition: Vector3,
@@ -54,8 +54,6 @@ export type HitResult = "Hit" | "Blocked" | "Miss" | "Killed"
 
 local EnemyAI = {}
 
-local P = EnemyAnimator.Poses
-local rad = EnemyAnimator.rad
 local DECIDE_INTERVAL = 0.1
 local RECOVERY = 0.35
 
@@ -71,6 +69,12 @@ end
 
 local function sound(enemy: Enemy, name: string)
 	fx(enemy, "Sound", { sound = name, position = enemy.rig.root.Position })
+end
+
+local function anim(enemy: Enemy, name: string, speed: number?)
+	EnemyAnimator.play(function(kind, data)
+		fx(enemy, kind, data)
+	end, enemy.rig.model, name, speed)
 end
 
 local function telegraph(enemy: Enemy, duration: number, strong: boolean)
@@ -132,6 +136,10 @@ function EnemyAI.interrupt(enemy: Enemy)
 	end
 end
 
+local function setRagdoll(enemy: Enemy, enabled: boolean)
+	EnemyBuilder.setRagdoll(enemy.rig, enabled)
+end
+
 -- Runs `fn` as the enemy's current action. `alive()` turns false as soon as
 -- the action is interrupted, the enemy dies or the fight ends.
 local function runAction(enemy: Enemy, name: string, fn: (alive: () -> boolean) -> ())
@@ -150,7 +158,6 @@ local function runAction(enemy: Enemy, name: string, fn: (alive: () -> boolean) 
 		if enemy.actionId == id and enemy.alive then
 			enemy.busyUntil = os.clock() + RECOVERY
 			enemy.legsBusy = false
-			EnemyAnimator.reset(enemy.rig, 0.2)
 		end
 	end)
 end
@@ -280,21 +287,18 @@ ATTACKS.RapidChops = function(enemy, alive)
 		face(enemy, target.Position)
 	end
 	telegraph(enemy, cfg.windup, false)
-	EnemyAnimator.pose(enemy.rig, P.ChopRaiseRight, cfg.windup * 0.8)
-	if not waitAlive(cfg.windup, alive) then
+	anim(enemy, "Chops", 0.3 / cfg.windup)
+	if not waitAlive(cfg.windup + 0.05, alive) then
 		return
 	end
-	for i = 1, cfg.hits or 3 do
-		local down = if i % 2 == 1 then P.ChopDownRight else P.ChopDownLeft
-		local raise = if i % 2 == 1 then P.ChopRaiseLeft else P.ChopRaiseRight
-		EnemyAnimator.pose(enemy.rig, down, 0.05, Enum.EasingStyle.Back)
-		EnemyAnimator.pose(enemy.rig, raise, 0.08)
+	for _ = 1, cfg.hits or 3 do
 		sound(enemy, "Whoosh")
 		hitPlayer(enemy, cfg, nil, 0.2)
-		if not waitAlive(cfg.hitInterval or 0.15, alive) then
+		if not waitAlive(cfg.hitInterval or 0.14, alive) then
 			return
 		end
 	end
+	waitAlive(0.15, alive)
 end
 
 ATTACKS.PlasticBounce = function(enemy, alive)
@@ -306,7 +310,7 @@ ATTACKS.PlasticBounce = function(enemy, alive)
 	face(enemy, target.Position)
 	stopMoving(enemy)
 	telegraph(enemy, cfg.windup, false)
-	EnemyAnimator.pose(enemy.rig, P.Crouch, cfg.windup)
+	anim(enemy, "BounceWindup", 0.35 / cfg.windup)
 	if not waitAlive(cfg.windup, alive) then
 		return
 	end
@@ -314,18 +318,18 @@ ATTACKS.PlasticBounce = function(enemy, alive)
 	if not target then
 		return
 	end
-	enemy.legsBusy = true
 	sound(enemy, "PlasticCrinkle")
-	EnemyAnimator.pose(enemy.rig, P.FlyingKick, 0.15)
+	anim(enemy, "BounceAir")
 	leapTo(enemy, target.Position, cfg.duration or 0.7, 90)
 	if not waitAlive(cfg.duration or 0.7, alive) then
 		return
 	end
 	setAirborne(enemy, false)
+	anim(enemy, "Land")
 	sound(enemy, "PlasticBonk")
 	fx(enemy, "Shockwave", { position = enemy.rig.root.Position, radius = cfg.range })
 	hitPlayer(enemy, cfg, 1)
-	waitAlive(0.25, alive)
+	waitAlive(0.3, alive)
 end
 
 ATTACKS.SpinningKick = function(enemy, alive)
@@ -335,22 +339,19 @@ ATTACKS.SpinningKick = function(enemy, alive)
 		face(enemy, target.Position)
 	end
 	stopMoving(enemy)
-	enemy.legsBusy = true
 	telegraph(enemy, cfg.windup, true) -- the 0.8s tell: dodge with Q
-	EnemyAnimator.pose(enemy.rig, P.KickWindup, cfg.windup * 0.9)
-	if not waitAlive(cfg.windup, alive) then
+	anim(enemy, "SpinKick", 0.8 / cfg.windup)
+	if not waitAlive(cfg.windup + 0.06, alive) then
 		return
 	end
-	EnemyAnimator.pose(enemy.rig, P.KickExtend, 0.06)
 	sound(enemy, "Whoosh")
-	task.spawn(EnemyAnimator.spin, enemy.rig, 1, 0.3)
-	hitPlayer(enemy, cfg, nil, nil, { knockbackStuds = cfg.knockbackStuds, ragdollTime = 0.6 })
-	if not waitAlive(0.32, alive) then
+	hitPlayer(enemy, cfg, nil, nil, { knockbackStuds = cfg.knockbackStuds, ragdollTime = 0.9 })
+	if not waitAlive(0.3, alive) then
 		return
 	end
 	-- Sour Splash after the heavy attack
 	spawnPuddle(enemy)
-	waitAlive(0.2, alive)
+	waitAlive(0.3, alive)
 end
 
 ATTACKS.Jab = function(enemy, alive)
@@ -360,28 +361,24 @@ ATTACKS.Jab = function(enemy, alive)
 		face(enemy, target.Position)
 	end
 	telegraph(enemy, cfg.windup, false)
-	EnemyAnimator.pose(
-		enemy.rig,
-		{ RightShoulder = rad(-30, 0, 10), RightElbow = rad(80, 0, 0) },
-		cfg.windup
-	)
-	if not waitAlive(cfg.windup, alive) then
+	anim(enemy, "Jab", 0.35 / cfg.windup)
+	if not waitAlive(cfg.windup + 0.05, alive) then
 		return
 	end
-	EnemyAnimator.pose(enemy.rig, P.Punch, 0.05, Enum.EasingStyle.Back)
 	sound(enemy, "Whoosh")
 	hitPlayer(enemy, cfg, nil, 0.25)
-	waitAlive(0.2, alive)
+	waitAlive(0.25, alive)
 end
 
 ATTACKS.LidBlock = function(enemy, alive)
 	local cfg = attackConfig(enemy, "LidBlock")
 	stopMoving(enemy)
-	EnemyAnimator.pose(enemy.rig, P.LidBlock, cfg.windup)
+	anim(enemy, "LidBlock")
 	sound(enemy, "MetalClang")
-	enemy.blockingUntil = os.clock() + cfg.windup + (cfg.duration or 2)
+	local total = cfg.windup + (cfg.duration or 2)
+	enemy.blockingUntil = os.clock() + total
 	local elapsed = 0
-	while elapsed < cfg.windup + (cfg.duration or 2) do
+	while elapsed < total do
 		local target = playerRoot(enemy)
 		if target then
 			-- Turn slowly so the player can flank.
@@ -398,6 +395,7 @@ ATTACKS.LidBlock = function(enemy, alive)
 		elapsed += 0.1
 	end
 	enemy.blockingUntil = 0
+	anim(enemy, "Stop")
 end
 
 ATTACKS.FlyingDropkick = function(enemy, alive)
@@ -409,7 +407,7 @@ ATTACKS.FlyingDropkick = function(enemy, alive)
 	face(enemy, target.Position)
 	stopMoving(enemy)
 	telegraph(enemy, cfg.windup, true)
-	EnemyAnimator.pose(enemy.rig, P.Crouch, cfg.windup)
+	anim(enemy, "DropkickWindup", 0.55 / cfg.windup)
 	if not waitAlive(cfg.windup, alive) then
 		return
 	end
@@ -419,8 +417,7 @@ ATTACKS.FlyingDropkick = function(enemy, alive)
 	end
 	local root = enemy.rig.root
 	face(enemy, target.Position)
-	enemy.legsBusy = true
-	EnemyAnimator.pose(enemy.rig, P.FlyingKick, 0.1)
+	anim(enemy, "DropkickAir")
 	sound(enemy, "Whoosh")
 	local dist = Physics.flatDistance(root.Position, target.Position)
 	local speed = cfg.speed or 90
@@ -443,7 +440,7 @@ ATTACKS.FlyingDropkick = function(enemy, alive)
 				cfg,
 				nil,
 				nil,
-				{ knockbackStuds = cfg.knockbackStuds, ragdollTime = 0.6 }
+				{ knockbackStuds = cfg.knockbackStuds, ragdollTime = 1.0 }
 			)
 		then
 			landed = true
@@ -452,6 +449,7 @@ ATTACKS.FlyingDropkick = function(enemy, alive)
 		end
 	end
 	setAirborne(enemy, false)
+	anim(enemy, "Land")
 	waitAlive(0.5, alive) -- long recovery: punish window
 end
 
@@ -463,11 +461,10 @@ ATTACKS.LidSlam = function(enemy, alive)
 	end
 	stopMoving(enemy)
 	telegraph(enemy, cfg.windup, true)
-	EnemyAnimator.pose(enemy.rig, P.LidOverhead, cfg.windup)
-	if not waitAlive(cfg.windup, alive) then
+	anim(enemy, "LidSlam", 0.6 / cfg.windup)
+	if not waitAlive(cfg.windup + 0.06, alive) then
 		return
 	end
-	EnemyAnimator.pose(enemy.rig, P.LidSlam, 0.06, Enum.EasingStyle.Back)
 	sound(enemy, "MetalClang")
 	local root = enemy.rig.root
 	fx(
@@ -536,6 +533,7 @@ local BRAINS: { [string]: (Enemy, BasePart, number) -> () } = {
 
 local function recoverFromRagdoll(enemy: Enemy)
 	local rig = enemy.rig
+	setRagdoll(enemy, false)
 	rig.humanoid.PlatformStand = false
 	local root = rig.root
 	local look = root.CFrame.LookVector
@@ -549,7 +547,7 @@ local function recoverFromRagdoll(enemy: Enemy)
 		root.Position + Vector3.new(0, 1.5, 0) + flatLook
 	)
 	rig.humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-	EnemyAnimator.reset(rig, 0.2)
+	anim(enemy, "Stop")
 	enemy.busyUntil = os.clock() + 0.4
 end
 
@@ -582,27 +580,7 @@ local function decide(enemy: Enemy, now: number)
 	end
 end
 
-local function animateLegs(enemy: Enemy, dt: number)
-	if enemy.legsBusy or enemy.ragdollUntil > 0 then
-		return
-	end
-	local rig = enemy.rig
-	local right, left = rig.motors.RightHip, rig.motors.LeftHip
-	if not right or not left then
-		return
-	end
-	local v = rig.root.AssemblyLinearVelocity
-	local speed = Vector3.new(v.X, 0, v.Z).Magnitude
-	local swing = 0
-	if speed > 1.5 and rig.humanoid.FloorMaterial ~= Enum.Material.Air then
-		enemy.walkPhase += dt * (6 + speed * 0.35)
-		swing = math.sin(enemy.walkPhase) * 0.75
-	end
-	right.C0 = rig.baseC0.RightHip * CFrame.Angles(swing, 0, 0)
-	left.C0 = rig.baseC0.LeftHip * CFrame.Angles(-swing, 0, 0)
-end
-
-local function step(dt: number)
+local function step(_dt: number)
 	local now = os.clock()
 	for enemy in enemies do
 		if not enemy.alive or not enemy.rig.root.Parent then
@@ -613,7 +591,6 @@ local function step(dt: number)
 			enemy.rig.root.AssemblyLinearVelocity = Vector3.zero
 			enemy.rig.model:PivotTo(enemy.session.arena.enemyMark + Vector3.new(0, 5, 0))
 		end
-		animateLegs(enemy, dt)
 		if now >= enemy.nextDecide then
 			enemy.nextDecide = now + DECIDE_INTERVAL
 			decide(enemy, now)
@@ -655,26 +632,37 @@ end
 function EnemyAI.playIntroMove(enemy: Enemy)
 	enemy.actionId += 1
 	local id = enemy.actionId
-	enemy.legsBusy = true
-	EnemyAnimator.playIntroMove(enemy.rig, enemy.config.introMove, function()
-		return enemy.alive and enemy.actionId == id
-	end, function(name)
-		sound(enemy, name)
-	end)
-	if enemy.actionId == id then
-		enemy.legsBusy = false
+	local move = enemy.config.introMove
+	anim(enemy, "Intro" .. move)
+	local beats = EnemyAnimator.IntroBeats[move] or {}
+	local start = os.clock()
+	for _, beat in beats do
+		local waitFor = beat.t - (os.clock() - start)
+		if waitFor > 0 then
+			task.wait(waitFor)
+		end
+		if not enemy.alive or enemy.actionId ~= id then
+			return
+		end
+		if beat.sound then
+			sound(enemy, beat.sound)
+		end
+		if beat.hop then
+			enemy.rig.root.AssemblyLinearVelocity = Vector3.new(0, beat.hop, 0)
+		end
 	end
 end
 
 function EnemyAI.activate(enemy: Enemy)
 	EnemyAI.interrupt(enemy)
 	enemy.active = true
+	enemy.rig.model:SetAttribute("Active", true)
 	enemy.busyUntil = os.clock() + 0.3
 	-- Stagger the first attacks a little so the fight doesn't open with one.
 	for name in enemy.config.attacks do
 		enemy.cooldowns[name] = os.clock() + 0.6 + math.random() * 0.8
 	end
-	EnemyAnimator.pose(enemy.rig, P.Guard, 0.2)
+	anim(enemy, "Stop")
 end
 
 function EnemyAI.destroy(enemy: Enemy)
@@ -691,8 +679,16 @@ end
 function EnemyAI.celebrate(enemy: Enemy)
 	EnemyAI.interrupt(enemy)
 	enemy.active = false
+	if enemy.ragdollUntil > 0 then
+		enemy.ragdollUntil = 0
+		recoverFromRagdoll(enemy)
+	end
 	stopMoving(enemy)
-	EnemyAnimator.celebrate(enemy.rig)
+	local target = playerRoot(enemy)
+	if target then
+		face(enemy, target.Position)
+	end
+	anim(enemy, "Celebrate")
 end
 
 local function die(enemy: Enemy, fromPosition: Vector3)
@@ -718,6 +714,30 @@ local function updateHpAttribute(enemy: Enemy)
 	enemy.session.player:SetAttribute("EnemyHP", math.max(enemy.hp, 0))
 end
 
+-- Launch into a floppy ragdoll after a short hit-stop freeze.
+local function launchRagdoll(enemy: Enemy, velocity: Vector3, hitstop: number, duration: number)
+	local rig = enemy.rig
+	local root = rig.root
+	EnemyAI.interrupt(enemy)
+	local id = enemy.actionId
+	stopMoving(enemy)
+	rig.humanoid.PlatformStand = true
+	enemy.ragdollUntil = os.clock() + hitstop + duration
+	if hitstop > 0 then
+		root.Anchored = true
+	end
+	task.delay(hitstop, function()
+		root.Anchored = false
+		if not enemy.alive or enemy.actionId ~= id or not root.Parent then
+			return
+		end
+		claimPhysics(root)
+		setRagdoll(enemy, true)
+		root.AssemblyLinearVelocity = velocity
+		root.AssemblyAngularVelocity = Vector3.new(math.random() - 0.5, 0, math.random() - 0.5) * 16
+	end)
+end
+
 function EnemyAI.receiveHit(enemy: Enemy, hit: HitInfo): HitResult
 	if not enemy.alive or not enemy.active then
 		return "Miss"
@@ -733,7 +753,7 @@ function EnemyAI.receiveHit(enemy: Enemy, hit: HitInfo): HitResult
 		local toAttacker = Physics.flatDirection(root.Position, hit.fromPosition)
 		local frontal = flatLook.Magnitude > 1e-3 and flatLook.Unit:Dot(toAttacker) > 0.2
 		if frontal then
-			if hit.kind == "Light" then
+			if hit.kind ~= "Heavy" then
 				fx(enemy, "Hit", {
 					position = (root.CFrame * CFrame.new(0, 1, -3)).Position,
 					sound = "MetalClang",
@@ -747,10 +767,7 @@ function EnemyAI.receiveHit(enemy: Enemy, hit: HitInfo): HitResult
 			EnemyAI.interrupt(enemy)
 			enemy.stunnedUntil = now + ((cfg and cfg.stunTime) or 1.2)
 			fx(enemy, "GuardBreak", { position = root.Position })
-			EnemyAnimator.pose(rig, {
-				LeftShoulder = rad(20, 0, -80),
-				RightShoulder = rad(20, 0, 80),
-			}, 0.1)
+			anim(enemy, "GuardBreak")
 		end
 	end
 
@@ -761,6 +778,7 @@ function EnemyAI.receiveHit(enemy: Enemy, hit: HitInfo): HitResult
 		sound = enemy.config.hitSound,
 		weaponSound = hit.weaponSound,
 		heavy = hit.kind == "Heavy",
+		kind = hit.kind,
 		damage = hit.damage,
 		material = enemy.config.material,
 	})
@@ -773,34 +791,28 @@ function EnemyAI.receiveHit(enemy: Enemy, hit: HitInfo): HitResult
 	local direction = Physics.flatDirection(hit.fromPosition, root.Position)
 	local studs = hit.knockbackStuds * enemy.config.weight
 	if hit.kind == "Heavy" then
-		-- Hit-stop: freeze for a beat, then launch into a ragdoll.
-		EnemyAI.interrupt(enemy)
-		local id = enemy.actionId
-		stopMoving(enemy)
-		rig.humanoid.PlatformStand = true
-		enemy.ragdollUntil = now + GameConfig.HEAVY_HITSTOP + GameConfig.HEAVY_RAGDOLL_TIME
-		root.Anchored = true
-		task.delay(GameConfig.HEAVY_HITSTOP, function()
-			root.Anchored = false
-			if not enemy.alive or enemy.actionId ~= id or not root.Parent then
-				return
-			end
-			claimPhysics(root)
-			root.AssemblyLinearVelocity = Physics.launchVelocity(direction, studs)
-			root.AssemblyAngularVelocity = Vector3.new(math.random() - 0.5, 0, math.random() - 0.5)
-				* 18
-		end)
-		EnemyAnimator.pose(rig, {
-			RightShoulder = rad(0, 0, 120),
-			LeftShoulder = rad(0, 0, -120),
-			RightHip = rad(0, 0, 30),
-			LeftHip = rad(0, 0, -30),
-		}, 0.1)
+		launchRagdoll(
+			enemy,
+			Physics.launchVelocity(direction, studs),
+			GameConfig.HEAVY_HITSTOP,
+			GameConfig.HEAVY_RAGDOLL_TIME
+		)
 		if enemy.config.id == "MilkCarton" then
 			spawnPuddle(enemy) -- Sour Splash when hit hard
 		end
+	elseif hit.kind == "Uppercut" then
+		local lift = GameConfig.UPPERCUT_LIFT * math.clamp(enemy.config.weight, 0.6, 1.3)
+		launchRagdoll(
+			enemy,
+			direction * studs + Vector3.new(0, lift, 0),
+			0.04,
+			GameConfig.UPPERCUT_RAGDOLL_TIME
+		)
 	elseif enemy.ragdollUntil == 0 and not rig.humanoid.PlatformStand then
 		root.AssemblyLinearVelocity = Physics.shoveVelocity(direction, studs)
+		if now >= enemy.busyUntil then
+			anim(enemy, "Flinch") -- never cancel a wind-up tell
+		end
 	end
 	return "Hit"
 end

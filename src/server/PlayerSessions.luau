@@ -36,6 +36,7 @@ export type Session = {
 	comboIndex: number,
 	lastHeavy: number,
 	heavyPending: boolean,
+	lastUppercut: number,
 	lastDodge: number,
 }
 
@@ -71,6 +72,7 @@ function PlayerSessions.create(player: Player, arena: any): Session
 		comboIndex = 0,
 		lastHeavy = -math.huge,
 		heavyPending = false,
+		lastUppercut = -math.huge,
 		lastDodge = -math.huge,
 	}
 	sessions[player] = session
@@ -209,7 +211,8 @@ function PlayerSessions.damagePlayer(
 
 	local opts: DamageOptions = options or {}
 	if session.hp <= 0 then
-		PlayerSessions.knockbackPlayer(session, fromPosition, 40, 1.5)
+		-- Slow-motion knockout plays client-side (kneel, then collapse).
+		Remotes.Fx:FireClient(session.player, "KO", { from = fromPosition })
 		local callback = PlayerSessions.onPlayerDefeated
 		if callback then
 			callback(session)

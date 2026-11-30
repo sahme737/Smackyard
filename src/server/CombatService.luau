@@ -152,6 +152,36 @@ local function handleHeavy(session: Session)
 	end)
 end
 
+local function handleUppercut(session: Session)
+	local now = os.clock()
+	if now - session.lastUppercut < GameConfig.UPPERCUT_COOLDOWN - 0.1 or session.heavyPending then
+		return
+	end
+	session.lastUppercut = now
+	local token = session.token
+	task.delay(GameConfig.UPPERCUT_WINDUP, function()
+		if session.token ~= token or not canFight(session) then
+			return
+		end
+		local weapon = weaponFor(session)
+		local enemy = findTarget(session, weapon.reach)
+		local _, _, root = PlayerSessions.getCharacterParts(session)
+		if not enemy or not root then
+			sendResult(session, "Miss", "Uppercut")
+			return
+		end
+		local result = EnemyAI.receiveHit(enemy, {
+			kind = "Uppercut",
+			damage = math.floor(GameConfig.UPPERCUT_DAMAGE * weapon.damageMult + 0.5),
+			knockbackStuds = 6 * weapon.knockbackMult,
+			fromPosition = root.Position,
+			weaponSound = weapon.hitSound,
+			finisher = false,
+		})
+		sendResult(session, result, "Uppercut")
+	end)
+end
+
 local function onAttack(player: Player, kind: unknown)
 	if typeof(kind) ~= "string" or not allowEvent(player) then
 		return
@@ -164,6 +194,8 @@ local function onAttack(player: Player, kind: unknown)
 		handleLight(session)
 	elseif kind == "Heavy" then
 		handleHeavy(session)
+	elseif kind == "Uppercut" then
+		handleUppercut(session)
 	end
 end
 

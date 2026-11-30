@@ -4,6 +4,7 @@
 
 local ClientState = {
 	heavyReadyAt = 0,
+	uppercutReadyAt = 0,
 	dodgeReadyAt = 0,
 	stunnedUntil = 0,
 	inCutscene = false,

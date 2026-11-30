@@ -1,150 +1,223 @@
 --!strict
--- Procedural arm animations for the local player's avatar (no uploaded
--- animation assets needed). Tweens shoulder Motor6D.C0 on top of the default
--- Animate script, and handles both R15 and R6 rigs.
+-- The local player's avatar animation layer: full-body attack clips played
+-- through ProcAnimator (smooth, over the stock walk/idle), a real physics
+-- ragdoll for big hits, and the slow-motion kneel-and-collapse KO.
 
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Animations = require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Animations"))
+local ProcAnimator = require(script.Parent:WaitForChild("ProcAnimator"))
+
+local player = Players.LocalPlayer
 
 local CharacterAnim = {}
 
-type Joint = { motor: Motor6D, base: CFrame, r6: boolean }
+local rig: ProcAnimator.Rig? = nil
+local ragdollToken = 0
+local koActive = false
 
-local joints: { [string]: Joint } = {}
-local tweens: { [Motor6D]: Tween } = {}
-
-local function findMotor(
-	character: Model,
-	r15Part: string,
-	r15Name: string,
-	r6Name: string
-): (Motor6D?, boolean)
-	local part = character:FindFirstChild(r15Part)
-	if part then
-		local m = part:FindFirstChild(r15Name)
-		if m and m:IsA("Motor6D") then
-			return m, false
-		end
+local function getCharacter(): (Model?, Humanoid?, BasePart?)
+	local character = player.Character
+	if not character then
+		return nil, nil, nil
 	end
-	local torso = character:FindFirstChild("Torso")
-	if torso then
-		local m = torso:FindFirstChild(r6Name)
-		if m and m:IsA("Motor6D") then
-			return m, true
-		end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if not humanoid or not root or not root:IsA("BasePart") then
+		return nil, nil, nil
 	end
-	return nil, false
+	return character, humanoid, root
 end
 
 function CharacterAnim.bind(character: Model)
-	table.clear(joints)
-	table.clear(tweens)
-	local right, rightR6 = findMotor(character, "RightUpperArm", "RightShoulder", "Right Shoulder")
-	local left, leftR6 = findMotor(character, "LeftUpperArm", "LeftShoulder", "Left Shoulder")
-	if right then
-		joints.Right = { motor = right, base = right.C0, r6 = rightR6 }
+	if rig then
+		ProcAnimator.destroy(rig)
+		rig = nil
 	end
-	if left then
-		joints.Left = { motor = left, base = left.C0, r6 = leftR6 }
+	koActive = false
+	ragdollToken += 1
+	-- Wait for the R15 joints to exist.
+	character:WaitForChild("UpperTorso", 5)
+	character:WaitForChild("RightUpperArm", 5)
+	rig = ProcAnimator.newRig(ProcAnimator.collectMotors(character), true, nil)
+end
+
+function CharacterAnim.play(name: string, speed: number?)
+	local anim = Animations.Player[name]
+	if rig and anim and not koActive then
+		ProcAnimator.play(rig, anim, name, speed)
 	end
 end
 
--- pitch: degrees the arm swings forward/up from hanging (90 = pointing ahead).
--- roll: degrees the arm swings outward (positive = away from the body).
-local function armRotation(side: string, joint: Joint, pitch: number, roll: number): CFrame
-	local p, r = math.rad(pitch), math.rad(roll)
-	if joint.r6 then
-		-- R6 shoulder joints are rotated 90 degrees; forward swing is about Z.
-		local sign = if side == "Right" then 1 else -1
-		return CFrame.Angles(0, 0, p * sign) * CFrame.Angles(r * sign, 0, 0)
+function CharacterAnim.stop()
+	if rig then
+		ProcAnimator.stop(rig)
 	end
-	local sign = if side == "Right" then 1 else -1
-	return CFrame.Angles(p, 0, 0) * CFrame.Angles(0, 0, r * sign)
 end
 
-function CharacterAnim.arm(
-	side: string,
-	pitch: number,
-	roll: number,
-	duration: number,
-	style: Enum.EasingStyle?
-)
-	local joint = joints[side]
-	if not joint or not joint.motor.Parent then
+----------------------------------------------------------------------------
+-- Ragdoll
+----------------------------------------------------------------------------
+
+type RagdollState = { sockets: { Instance }, motors: { Motor6D }, collide: { [BasePart]: boolean } }
+
+local function enableRagdoll(character: Model): RagdollState
+	local state: RagdollState = { sockets = {}, motors = {}, collide = {} }
+	for _, d in character:GetDescendants() do
+		if
+			d:IsA("Motor6D")
+			and d.Name ~= "Root"
+			and d.Name ~= "RootJoint"
+			and d.Part0
+			and d.Part1
+		then
+			local a0 = Instance.new("Attachment")
+			a0.Name = "RagdollA0"
+			a0.CFrame = d.C0
+			a0.Parent = d.Part0
+			local a1 = Instance.new("Attachment")
+			a1.Name = "RagdollA1"
+			a1.CFrame = d.C1
+			a1.Parent = d.Part1
+			local socket = Instance.new("BallSocketConstraint")
+			socket.Attachment0 = a0
+			socket.Attachment1 = a1
+			socket.LimitsEnabled = true
+			socket.UpperAngle = if string.find(d.Name, "Neck") then 30 else 70
+			socket.TwistLimitsEnabled = true
+			socket.TwistLowerAngle = -40
+			socket.TwistUpperAngle = 40
+			socket.Parent = d.Part0
+			table.insert(state.sockets, socket)
+			table.insert(state.sockets, a0)
+			table.insert(state.sockets, a1)
+			d.Enabled = false
+			table.insert(state.motors, d)
+		end
+	end
+	for _, d in character:GetDescendants() do
+		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			state.collide[d] = d.CanCollide
+			d.CanCollide = true
+		end
+	end
+	return state
+end
+
+local function disableRagdoll(state: RagdollState)
+	for _, inst in state.sockets do
+		inst:Destroy()
+	end
+	for _, motor in state.motors do
+		if motor.Parent then
+			motor.Enabled = true
+		end
+	end
+	for part, collide in state.collide do
+		if part.Parent then
+			part.CanCollide = collide
+		end
+	end
+end
+
+-- Flops the character for `duration` seconds with an initial `velocity`.
+function CharacterAnim.ragdoll(velocity: Vector3, duration: number)
+	local character, humanoid, root = getCharacter()
+	if not character or not humanoid or not root or koActive then
 		return
 	end
-	local existing = tweens[joint.motor]
-	if existing then
-		existing:Cancel()
+	ragdollToken += 1
+	local token = ragdollToken
+	if rig then
+		rig.enabled = false
 	end
-	local goal = joint.base * armRotation(side, joint, pitch, roll)
-	if duration <= 0 then
-		joint.motor.C0 = goal
-		return
+	humanoid:SetStateEnabled(Enum.HumanoidStateType.GettingUp, false)
+	humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+	local state = enableRagdoll(character)
+	for _, d in character:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.AssemblyLinearVelocity = velocity
+		end
 	end
-	local tween = TweenService:Create(
-		joint.motor,
-		TweenInfo.new(duration, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ C0 = goal }
-	)
-	tweens[joint.motor] = tween
-	tween:Play()
-end
+	root.AssemblyAngularVelocity = Vector3.new(math.random() - 0.5, 0, math.random() - 0.5) * 8
 
-function CharacterAnim.rest(duration: number)
-	CharacterAnim.arm("Right", 0, 0, duration)
-	CharacterAnim.arm("Left", 0, 0, duration)
-end
-
--- Quick smack: arm snaps forward then returns.
-function CharacterAnim.lightSwing(comboIndex: number, holdingWeapon: boolean)
-	local side = if holdingWeapon or comboIndex % 2 == 1 then "Right" else "Left"
-	if holdingWeapon then
-		-- Overhead-to-forward slap arc.
-		CharacterAnim.arm(side, 160, 10, 0.05)
-		task.delay(0.05, function()
-			CharacterAnim.arm(side, 70, -10, 0.07, Enum.EasingStyle.Back)
-		end)
-	else
-		CharacterAnim.arm(
-			side,
-			95,
-			if comboIndex == 3 then 25 else -10,
-			0.06,
-			Enum.EasingStyle.Back
-		)
-	end
-	task.delay(0.16, function()
-		CharacterAnim.arm(side, 0, 0, 0.15)
-	end)
-end
-
-function CharacterAnim.heavyWindup(windup: number)
-	CharacterAnim.arm("Right", -50, 30, windup * 0.9)
-	CharacterAnim.arm("Left", 40, 10, windup * 0.9)
-	task.delay(windup, function()
-		CharacterAnim.arm("Right", 110, -15, 0.06, Enum.EasingStyle.Back)
-		CharacterAnim.arm("Left", -20, 10, 0.06)
-		task.delay(0.25, function()
-			CharacterAnim.rest(0.2)
-		end)
-	end)
-end
-
-function CharacterAnim.flail(duration: number)
-	CharacterAnim.arm("Right", 150, 60, 0.1)
-	CharacterAnim.arm("Left", 150, 60, 0.1)
 	task.delay(duration, function()
-		CharacterAnim.rest(0.2)
+		disableRagdoll(state)
+		if token ~= ragdollToken or not humanoid.Parent then
+			return
+		end
+		if rig then
+			rig.enabled = true
+		end
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.GettingUp, true)
+		if humanoid.Health > 0 and not koActive then
+			local look = root.CFrame.LookVector
+			local flat = Vector3.new(look.X, 0, look.Z)
+			if flat.Magnitude < 1e-3 then
+				flat = Vector3.new(0, 0, -1)
+			end
+			local pos = root.Position + Vector3.new(0, 1.5, 0)
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = CFrame.lookAt(pos, pos + flat)
+			humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+		end
 	end)
 end
 
-local player = Players.LocalPlayer
-player.CharacterAdded:Connect(function(character)
-	character:WaitForChild("Humanoid")
-	task.wait(0.1)
-	CharacterAnim.bind(character)
-end)
+----------------------------------------------------------------------------
+-- KO
+----------------------------------------------------------------------------
+
+function CharacterAnim.isKO(): boolean
+	return koActive
+end
+
+-- Slow-motion knockout: stagger, drop to the knees, then collapse forward.
+function CharacterAnim.knockOut()
+	local character, humanoid, root = getCharacter()
+	if not character or not humanoid or not root then
+		return
+	end
+	ragdollToken += 1 -- cancel any pending ragdoll recovery
+	koActive = true
+	if rig then
+		rig.enabled = true
+	end
+	-- Settle the body upright on the ground first.
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	local look = root.CFrame.LookVector
+	local flat = Vector3.new(look.X, 0, look.Z)
+	if flat.Magnitude < 1e-3 then
+		flat = Vector3.new(0, 0, -1)
+	end
+	root.CFrame = CFrame.lookAt(root.Position, root.Position + flat)
+	root.Anchored = true
+	humanoid.AutoRotate = false
+	if rig then
+		ProcAnimator.play(rig, Animations.Player.KO, "KO", 1)
+	end
+end
+
+function CharacterAnim.clearKO()
+	if not koActive then
+		return
+	end
+	koActive = false
+	local _, humanoid, root = getCharacter()
+	if root then
+		root.Anchored = false
+	end
+	if humanoid then
+		humanoid.AutoRotate = true
+	end
+	if rig then
+		ProcAnimator.stop(rig)
+	end
+end
+
+player.CharacterAdded:Connect(CharacterAnim.bind)
 if player.Character then
 	task.spawn(CharacterAnim.bind, player.Character)
 end

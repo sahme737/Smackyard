@@ -34,6 +34,7 @@ local letterboxBottom: Frame
 
 local cutsceneId = 0
 local cameraTween: Tween? = nil
+local depthOfField: DepthOfFieldEffect? = nil
 
 ----------------------------------------------------------------------------
 -- Controls
@@ -99,6 +100,7 @@ local function buildUi()
 	flash.BorderSizePixel = 0
 	flash.Size = UDim2.fromScale(1, 1)
 	flash.ZIndex = 5
+	flash.Interactable = false
 	flash.Parent = gui
 
 	-- Title card banner (skewed comic panel)
@@ -289,13 +291,31 @@ local function endCutscene()
 	skipButton.Visible = false
 	banner.Visible = false
 	setLetterbox(false)
+	if depthOfField then
+		depthOfField.Enabled = false
+	end
+	local id = cutsceneId
+	task.delay(1.2, function()
+		-- Disable the cutscene UI entirely so it can never swallow clicks.
+		if cutsceneId == id and not ClientState.inCutscene then
+			gui.Enabled = false
+		end
+	end)
 end
 
 local function onIntroStart(level: number, _enemyModel: Model?, info: { [string]: any })
 	cutsceneId += 1
 	local id = cutsceneId
+	FxController.clearKnockOut()
 	ClientState.inCutscene = true
 	gui.Enabled = true
+	local character = player.Character
+	if character and typeof(info.playerSpawn) == "CFrame" then
+		character:PivotTo(info.playerSpawn)
+	end
+	if depthOfField then
+		depthOfField.Enabled = true
+	end
 	banner.Visible = false
 	fightLabel.Visible = false
 	skipButton.Visible = true
@@ -347,6 +367,15 @@ end
 
 function IntroController.init()
 	buildUi()
+	local dof = Instance.new("DepthOfFieldEffect")
+	dof.Name = "SmackIntroDOF"
+	dof.FarIntensity = 0.35
+	dof.NearIntensity = 0
+	dof.FocusDistance = 14
+	dof.InFocusRadius = 12
+	dof.Enabled = false
+	dof.Parent = game:GetService("Lighting")
+	depthOfField = dof
 end
 
 function IntroController.start()

@@ -24,6 +24,13 @@ local GameConfig = {
 	HEAVY_RAGDOLL_TIME = 0.75,
 	HEAVY_HITSTOP = 0.09,
 
+	-- Uppercut (R): quick launcher that pops the enemy into the air
+	UPPERCUT_WINDUP = 0.15,
+	UPPERCUT_COOLDOWN = 1.2,
+	UPPERCUT_DAMAGE = 14,
+	UPPERCUT_LIFT = 75, -- upward launch speed (studs/s), scaled by enemy weight
+	UPPERCUT_RAGDOLL_TIME = 0.8,
+
 	-- Dodge (Q)
 	DODGE_COOLDOWN = 2,
 	DODGE_IFRAMES = 0.4,

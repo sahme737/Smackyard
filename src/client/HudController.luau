@@ -38,6 +38,7 @@ local capsLabel: TextLabel
 local hotbar: Frame
 local slotFrames: { [string]: { frame: TextButton, lock: TextLabel, stroke: UIStroke } } = {}
 local heavyCooldown: Frame
+local uppercutCooldown: Frame
 local dodgeCooldown: Frame
 local levelSelect: Frame
 local levelCards: { { button: TextButton, status: TextLabel, card: Frame } } = {}
@@ -277,7 +278,7 @@ local function buildHotbar()
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 1),
 		Position = UDim2.new(0.5, 0, 1, -16),
-		Size = UDim2.fromOffset(420, 80),
+		Size = UDim2.fromOffset(500, 80),
 	})
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
@@ -334,7 +335,8 @@ local function buildHotbar()
 	)
 	spacer.Name = "Spacer"
 	heavyCooldown = buildCooldown(hotbar, "E", "HEAVY", 11)
-	dodgeCooldown = buildCooldown(hotbar, "Q", "DODGE", 12)
+	uppercutCooldown = buildCooldown(hotbar, "R", "UPPER", 12)
+	dodgeCooldown = buildCooldown(hotbar, "Q", "DODGE", 13)
 end
 
 local function buildLevelSelect()
@@ -362,7 +364,7 @@ local function buildLevelSelect()
 		Position = UDim2.fromOffset(0, 8),
 		TextColor3 = YELLOW,
 	})
-	label(levelSelect, "M1 SMACK  -  E HEAVY  -  Q DODGE  -  1-3 WEAPONS", {
+	label(levelSelect, "CLICK SMACK  -  E HEAVY  -  R UPPERCUT  -  Q DODGE  -  1-3 WEAPONS", {
 		Size = UDim2.new(1, -40, 0, 18),
 		Position = UDim2.fromOffset(20, 52),
 		TextColor3 = Color3.fromRGB(200, 200, 210),
@@ -697,6 +699,9 @@ function HudController.start()
 		local now = os.clock()
 		local heavyLeft = math.max(ClientState.heavyReadyAt - now, 0) / GameConfig.HEAVY_COOLDOWN
 		local dodgeLeft = math.max(ClientState.dodgeReadyAt - now, 0) / GameConfig.DODGE_COOLDOWN
+		local upperLeft = math.max(ClientState.uppercutReadyAt - now, 0)
+			/ GameConfig.UPPERCUT_COOLDOWN
+		uppercutCooldown.Size = UDim2.fromScale(1, upperLeft)
 		heavyCooldown.Size = UDim2.fromScale(1, heavyLeft)
 		dodgeCooldown.Size = UDim2.fromScale(1, dodgeLeft)
 	end)

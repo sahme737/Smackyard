@@ -258,6 +258,230 @@ local function buildProps(parent: Instance, origin: CFrame)
 	})
 end
 
+-- Extra set dressing: striped lawn, tiled patio, house facade, garage
+-- details, basketball hoop, string lights and neighbourhood backdrop.
+local function buildArt(parent: Instance, origin: CFrame)
+	local function at(x: number, y: number, z: number): CFrame
+		return origin * CFrame.new(x, y, z)
+	end
+	local hx, hz = W / 2, D / 2
+
+	-- Mowed lawn stripes
+	local stripeW = 10
+	local count = math.floor(W / stripeW)
+	for i = 0, count - 1 do
+		if i % 2 == 0 then
+			makePart(parent, {
+				name = "LawnStripe",
+				size = Vector3.new(stripeW, 0.04, D - 24),
+				cframe = at(-hx + stripeW / 2 + i * stripeW, 0.02, -12),
+				color = Color3.fromRGB(110, 190, 80),
+				material = Enum.Material.Grass,
+				collide = false,
+			})
+		end
+	end
+
+	-- Patio tiles (checker)
+	local tile = 4
+	for ix = 0, math.floor((W - 6) / tile) - 1 do
+		for iz = 0, 4 do
+			if (ix + iz) % 2 == 0 then
+				makePart(parent, {
+					name = "PatioTile",
+					size = Vector3.new(tile - 0.15, 0.05, tile - 0.15),
+					cframe = at(
+						-(W - 6) / 2 + tile / 2 + ix * tile,
+						0.42,
+						hz - 20 + tile / 2 + iz * tile
+					),
+					color = Color3.fromRGB(205, 160, 120),
+					material = Enum.Material.Slate,
+					collide = false,
+				})
+			end
+		end
+	end
+
+	-- House facade behind the patio
+	local houseZ = hz + 6
+	makePart(parent, {
+		name = "HouseWall",
+		size = Vector3.new(W + 10, 26, 2),
+		cframe = at(0, 13, houseZ),
+		color = Color3.fromRGB(250, 236, 205),
+		material = Enum.Material.WoodPlanks,
+	})
+	for i = 0, 7 do
+		makePart(parent, {
+			name = "Siding",
+			size = Vector3.new(W + 10.2, 0.25, 2.2),
+			cframe = at(0, 2 + i * 3, houseZ),
+			color = Color3.fromRGB(225, 205, 170),
+			collide = false,
+		})
+	end
+	for _, x in { -28, 28 } do
+		makePart(parent, {
+			name = "WindowFrame",
+			size = Vector3.new(9, 7, 2.3),
+			cframe = at(x, 12, houseZ),
+			color = Color3.fromRGB(255, 255, 255),
+			collide = false,
+		})
+		makePart(parent, {
+			name = "Window",
+			size = Vector3.new(8, 6, 2.4),
+			cframe = at(x, 12, houseZ),
+			color = Color3.fromRGB(140, 200, 255),
+			material = Enum.Material.Glass,
+			transparency = 0.2,
+			collide = false,
+		})
+		makePart(parent, {
+			name = "WindowCross",
+			size = Vector3.new(0.4, 6, 2.5),
+			cframe = at(x, 12, houseZ),
+			color = Color3.fromRGB(255, 255, 255),
+			collide = false,
+		})
+	end
+	makePart(parent, {
+		name = "BackDoor",
+		size = Vector3.new(6, 10, 2.3),
+		cframe = at(0, 5, houseZ),
+		color = Color3.fromRGB(70, 140, 200),
+		collide = false,
+	})
+	makePart(parent, {
+		name = "DoorKnob",
+		shape = Enum.PartType.Ball,
+		size = Vector3.new(0.6, 0.6, 0.6),
+		cframe = at(2, 5, houseZ - 1.3),
+		color = Color3.fromRGB(255, 210, 60),
+		material = Enum.Material.Metal,
+		collide = false,
+	})
+	local roof = Instance.new("WedgePart")
+	roof.Name = "HouseRoof"
+	roof.Anchored = true
+	roof.CanCollide = false
+	roof.CanQuery = false
+	roof.Size = Vector3.new(W + 14, 10, 10)
+	roof.CFrame = at(0, 31, houseZ + 3) * CFrame.Angles(0, math.rad(180), 0)
+	roof.Color = Color3.fromRGB(170, 70, 60)
+	roof.Material = Enum.Material.Slate
+	roof.Parent = parent
+
+	-- Garage dressing: gable roof, basketball hoop
+	local garageFront = -hz
+	local gableW = 34
+	for _, side in { -1, 1 } do
+		local gable = Instance.new("WedgePart")
+		gable.Name = "GarageGable"
+		gable.Anchored = true
+		gable.CanCollide = false
+		gable.CanQuery = false
+		gable.Size = Vector3.new(26, 7, gableW / 2)
+		gable.CFrame = at(side * gableW / 4, 24.5, garageFront - 11)
+			* CFrame.Angles(0, math.rad(90 * side), 0)
+		gable.Color = Color3.fromRGB(90, 70, 70)
+		gable.Material = Enum.Material.Slate
+		gable.Parent = parent
+	end
+	makePart(parent, {
+		name = "Backboard",
+		size = Vector3.new(7, 4.5, 0.3),
+		cframe = at(0, 23, garageFront + 0.5),
+		color = Color3.fromRGB(255, 255, 255),
+		collide = false,
+	})
+	makePart(parent, {
+		name = "BackboardSquare",
+		size = Vector3.new(2.6, 2, 0.35),
+		cframe = at(0, 22.4, garageFront + 0.45),
+		color = Color3.fromRGB(230, 50, 40),
+		collide = false,
+	})
+	makePart(parent, {
+		name = "Rim",
+		shape = Enum.PartType.Cylinder,
+		size = Vector3.new(0.25, 2.6, 2.6),
+		cframe = at(0, 21.2, garageFront + 2) * CFrame.Angles(0, 0, math.rad(90)),
+		color = Color3.fromRGB(255, 120, 30),
+		material = Enum.Material.Metal,
+		collide = false,
+	})
+
+	-- String lights zig-zagging over the yard
+	local bulbColors = {
+		Color3.fromRGB(255, 90, 90),
+		Color3.fromRGB(255, 220, 80),
+		Color3.fromRGB(90, 220, 120),
+		Color3.fromRGB(90, 170, 255),
+	}
+	for run = 0, 2 do
+		local z = -30 + run * 30
+		for i = 0, 18 do
+			local x = -hx + 2 + i * (W - 4) / 18
+			local sag = math.sin(i / 18 * math.pi) * 3
+			makePart(parent, {
+				name = "Bulb",
+				shape = Enum.PartType.Ball,
+				size = Vector3.new(0.7, 0.7, 0.7),
+				cframe = at(x, 16 - sag, z),
+				color = bulbColors[(i % #bulbColors) + 1],
+				material = Enum.Material.Neon,
+				collide = false,
+			})
+		end
+	end
+
+	-- Neighbourhood backdrop: tree line and rooftops beyond the fence
+	for i = 0, 9 do
+		local x = -hx - 10 + i * (W + 20) / 9
+		for _, z in { -hz - 34, hz + 24 } do
+			makePart(parent, {
+				name = "BackdropTree",
+				shape = Enum.PartType.Ball,
+				size = Vector3.new(16, 16, 16),
+				cframe = at(x + (i % 2) * 4, 14 + (i % 3) * 2, z),
+				color = Color3.fromRGB(70 + (i % 3) * 10, 150, 70),
+				material = Enum.Material.Grass,
+				collide = false,
+			})
+		end
+	end
+	for _, side in { -1, 1 } do
+		for i = 0, 2 do
+			makePart(parent, {
+				name = "NeighbourHouse",
+				size = Vector3.new(18, 16, 20),
+				cframe = at(side * (hx + 22), 8, -40 + i * 38),
+				color = ({
+					Color3.fromRGB(240, 200, 200),
+					Color3.fromRGB(200, 230, 240),
+					Color3.fromRGB(250, 240, 190),
+				})[i + 1],
+				material = Enum.Material.WoodPlanks,
+				collide = false,
+			})
+			local r = Instance.new("WedgePart")
+			r.Anchored = true
+			r.CanCollide = false
+			r.CanQuery = false
+			r.Size = Vector3.new(20, 7, 11)
+			r.CFrame = at(side * (hx + 22), 19.5, -40 + i * 38 + 5)
+			r.Color = Color3.fromRGB(120, 60, 50)
+			r.Parent = parent
+			local r2 = r:Clone()
+			r2.CFrame = at(side * (hx + 22), 19.5, -40 + i * 38 - 5)
+				* CFrame.Angles(0, math.rad(180), 0)
+			r2.Parent = parent
+		end
+	end
+end
+
 function ArenaBuilder.build(slot: number): Arena
 	local origin = CFrame.new((slot - 1) * GameConfig.ARENA_SPACING, GameConfig.ARENA_ALTITUDE, 0)
 	local model = Instance.new("Model")
@@ -450,6 +674,7 @@ function ArenaBuilder.build(slot: number): Arena
 	)
 
 	buildProps(props, origin)
+	buildArt(props, origin)
 
 	model.Parent = workspace
 

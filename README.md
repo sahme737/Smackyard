@@ -26,10 +26,14 @@ still runs; progress just isn't saved (you'll see a warning in Output).
 | --- | --- |
 | Left click (M1) | Light Smack, 3-hit combo |
 | E | Heavy Smack: 0.4s wind-up, huge knockback + ragdoll, 3s cooldown |
+| R | Uppercut: quick launcher that pops enemies into the air, 1.2s cooldown |
 | Q | Dodge/dash with i-frames, 2s cooldown |
 | 1 / 2 / 3 | Equip Bare Hands / Rolled-Up Newspaper / The Flip-Flop |
 
-Touch devices get on-screen SMACK / HEAVY / DODGE buttons; gamepads use R2 / X / B.
+Touch devices get on-screen SMACK / HEAVY / UPPER / DODGE buttons; gamepads use R2 / X / Y / B.
+
+Animations are procedural keyframe clips (`src/shared/Modules/Animations.luau`) played on the client by
+`src/client/ProcAnimator.luau`, which writes `Motor6D.Transform` every frame for smooth eased motion.
 
 ## How a level plays
 
@@ -82,7 +86,7 @@ src/client                -> StarterPlayer.StarterPlayerScripts
 
 ### Design notes
 
-- **Server-authoritative.** Clients only send intents (`Attack "Light"/"Heavy"`, `Dodge`, `Equip`,
+- **Server-authoritative.** Clients only send intents (`Attack "Light"/"Heavy"/"Uppercut"`, `Dodge`, `Equip`,
   `StartLevel`). The server enforces cooldowns, the heavy wind-up, reach and facing, i-frames,
   weapon ownership and level unlocks, and runs all enemy AI and damage.
 - **One backyard per player.** Each player gets a private arena (spaced 500 studs apart, 100 studs

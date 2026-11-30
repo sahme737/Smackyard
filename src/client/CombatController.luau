@@ -1,8 +1,12 @@
 --!strict
--- Player combat input: M1 Light Smack (3-hit combo), E Heavy Smack (0.4s
--- wind-up), Q Dodge (dash with i-frames), 1/2/3 weapon hotbar. Plays the
--- local animation/feedback immediately and sends intents to the server,
--- which validates everything. Also applies server-sent knockback & stuns.
+-- Player combat input. Three attack buttons and a dodge:
+--   M1 (left click)  Smack     fast 3-hit combo (punches, or slaps with a weapon)
+--   E                Heavy     0.4s wind-up haymaker, huge knockback, 3s cooldown
+--   R                Uppercut  quick launcher that pops the enemy up, 1.2s cooldown
+--   Q                Dodge     dash with i-frames, 2s cooldown
+--   1 / 2 / 3        weapon hotbar
+-- Gamepad: R2 / X / Y / B. Touch: on-screen buttons.
+-- Animations and feedback play instantly; the server validates every hit.
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
@@ -26,6 +30,9 @@ local lastLight = 0
 local comboIndex = 0
 local stunStars: BillboardGui? = nil
 
+local PUNCH_COMBO = { "JabRight", "JabLeft", "Hook" }
+local SLAP_COMBO = { "SlapDown", "SlapBack", "SlapSpin" }
+
 local function getCharacter(): (Model?, Humanoid?, BasePart?)
 	local character = player.Character
 	if not character then
@@ -43,6 +50,7 @@ local function inFight(): boolean
 	return player:GetAttribute("FightState") == "Fighting"
 		and not ClientState.inCutscene
 		and os.clock() >= ClientState.stunnedUntil
+		and not CharacterAnim.isKO()
 end
 
 local function currentWeapon(): WeaponConfigs.WeaponConfig
@@ -50,8 +58,10 @@ local function currentWeapon(): WeaponConfigs.WeaponConfig
 	return (typeof(id) == "string" and WeaponConfigs.get(id)) or WeaponConfigs.Weapons.Hands
 end
 
--- Aim assist helpers: find the player's own arena, then its enemy, and snap
--- to face it when close so smacks feel fair.
+----------------------------------------------------------------------------
+-- Aim assist: snap to face the enemy if it's close, so smacks feel fair.
+----------------------------------------------------------------------------
+
 local arenaCache: Instance? = nil
 local function findArena(): Instance?
 	if arenaCache and arenaCache.Parent then
@@ -102,7 +112,7 @@ end
 local function aimAt(range: number)
 	local target = nearestEnemyRoot(range)
 	local _, _, root = getCharacter()
-	if target and root then
+	if target and root and not root.Anchored then
 		local pos = root.Position
 		root.CFrame = CFrame.lookAt(pos, Vector3.new(target.Position.X, pos.Y, target.Position.Z))
 	end
@@ -127,7 +137,8 @@ function CombatController.light()
 	lastLight = now
 	comboIndex = (comboIndex % GameConfig.LIGHT_COMBO_LENGTH) + 1
 	aimAt(weapon.reach + 6)
-	CharacterAnim.lightSwing(comboIndex, weapon.id ~= "Hands")
+	local clips = if weapon.id == "Hands" then PUNCH_COMBO else SLAP_COMBO
+	CharacterAnim.play(clips[comboIndex], 1)
 	FxController.playSound("Swing", nil, 0.5, 1 + comboIndex * 0.08)
 	Remotes.Attack:FireServer("Light")
 end
@@ -141,21 +152,44 @@ function CombatController.heavy()
 		return
 	end
 	ClientState.heavyReadyAt = now + GameConfig.HEAVY_COOLDOWN
-	ClientState.busyUntil = now + GameConfig.HEAVY_WINDUP + 0.1
+	ClientState.busyUntil = now + GameConfig.HEAVY_WINDUP + 0.2
 	aimAt(currentWeapon().reach + 8)
-	CharacterAnim.heavyWindup(GameConfig.HEAVY_WINDUP)
+	CharacterAnim.play("Heavy", 1)
 	Remotes.Attack:FireServer("Heavy")
 	task.delay(GameConfig.HEAVY_WINDUP * 0.8, function()
 		aimAt(currentWeapon().reach + 6)
 	end)
 	task.delay(GameConfig.HEAVY_WINDUP, function()
-		FxController.playSound("Swing", nil, 0.8, 0.7)
+		FxController.playSound("Swing", nil, 0.9, 0.7)
+	end)
+end
+
+function CombatController.uppercut()
+	if not inFight() then
+		return
+	end
+	local now = os.clock()
+	if now < ClientState.uppercutReadyAt or now < ClientState.busyUntil then
+		return
+	end
+	ClientState.uppercutReadyAt = now + GameConfig.UPPERCUT_COOLDOWN
+	ClientState.busyUntil = now + GameConfig.UPPERCUT_WINDUP + 0.15
+	aimAt(currentWeapon().reach + 6)
+	CharacterAnim.play("Uppercut", 1)
+	Remotes.Attack:FireServer("Uppercut")
+	task.delay(GameConfig.UPPERCUT_WINDUP, function()
+		FxController.playSound("Swing", nil, 0.8, 1.2)
 	end)
 end
 
 function CombatController.dodge()
 	local state = player:GetAttribute("FightState")
-	if ClientState.inCutscene or state == "Intro" or os.clock() < ClientState.stunnedUntil then
+	if
+		ClientState.inCutscene
+		or state == "Intro"
+		or os.clock() < ClientState.stunnedUntil
+		or CharacterAnim.isKO()
+	then
 		return
 	end
 	local now = os.clock()
@@ -188,22 +222,8 @@ function CombatController.dodge()
 		attachment:Destroy()
 	end)
 
-	-- Ghost flicker during i-frames
-	local character = root.Parent
-	if character then
-		for _, d in character:GetDescendants() do
-			if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
-				d.LocalTransparencyModifier = 0.6
-			end
-		end
-		task.delay(GameConfig.DODGE_IFRAMES, function()
-			for _, d in character:GetDescendants() do
-				if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
-					d.LocalTransparencyModifier = 0
-				end
-			end
-		end)
-	end
+	CharacterAnim.play("Dodge", 1)
+	FxController.dodgeTrail(root, GameConfig.DODGE_IFRAMES)
 	FxController.playSound("Dodge", nil, 0.7, 1.2)
 	Remotes.Dodge:FireServer(direction)
 end
@@ -228,30 +248,13 @@ end
 
 local function onKnockback(velocity: Vector3, ragdollTime: number)
 	local _, humanoid, root = getCharacter()
-	if not humanoid or not root then
+	if not humanoid or not root or CharacterAnim.isKO() then
 		return
 	end
 	if ragdollTime > 0 then
-		humanoid.PlatformStand = true
-		root.AssemblyLinearVelocity = velocity
-		root.AssemblyAngularVelocity = Vector3.new(math.random() - 0.5, 0, math.random() - 0.5) * 10
-		CharacterAnim.flail(ragdollTime)
-		task.delay(ragdollTime, function()
-			if humanoid.Parent and humanoid.Health > 0 then
-				humanoid.PlatformStand = false
-				local look = root.CFrame.LookVector
-				local flat = Vector3.new(look.X, 0, look.Z)
-				if flat.Magnitude < 1e-3 then
-					flat = Vector3.new(0, 0, -1)
-				end
-				root.CFrame = CFrame.lookAt(
-					root.Position + Vector3.new(0, 1, 0),
-					root.Position + Vector3.new(0, 1, 0) + flat
-				)
-				humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-			end
-		end)
+		CharacterAnim.ragdoll(velocity, ragdollTime)
 	else
+		CharacterAnim.play("HitReact", 1)
 		-- Short shove that the humanoid controller can't immediately cancel.
 		local attachment = Instance.new("Attachment")
 		attachment.Parent = root
@@ -280,8 +283,9 @@ local function onStunned(duration: number)
 	if stunStars then
 		stunStars:Destroy()
 	end
+	CharacterAnim.play("HitReact", 0.5)
 	local gui = Instance.new("BillboardGui")
-	gui.Size = UDim2.fromOffset(120, 40)
+	gui.Size = UDim2.fromOffset(140, 44)
 	gui.StudsOffset = Vector3.new(0, 4, 0)
 	gui.AlwaysOnTop = true
 	gui.Adornee = root
@@ -305,31 +309,62 @@ local function onStunned(duration: number)
 end
 
 ----------------------------------------------------------------------------
--- Lifecycle
+-- Input
 ----------------------------------------------------------------------------
+
+-- A left click counts as an attack unless it landed on an actual button.
+local function clickHitsButton(input: InputObject): boolean
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return false
+	end
+	local pos = input.Position
+	for _, obj in playerGui:GetGuiObjectsAtPosition(pos.X, pos.Y) do
+		if (obj:IsA("GuiButton") or obj:IsA("TextBox")) and obj.Visible then
+			return true
+		end
+	end
+	return false
+end
+
+local KEY_ACTIONS: { [Enum.KeyCode]: () -> () } = {
+	[Enum.KeyCode.E] = CombatController.heavy,
+	[Enum.KeyCode.R] = CombatController.uppercut,
+	[Enum.KeyCode.Q] = CombatController.dodge,
+	[Enum.KeyCode.ButtonR2] = CombatController.light,
+	[Enum.KeyCode.ButtonX] = CombatController.heavy,
+	[Enum.KeyCode.ButtonY] = CombatController.uppercut,
+	[Enum.KeyCode.ButtonB] = CombatController.dodge,
+	[Enum.KeyCode.One] = function()
+		CombatController.equipSlot(1)
+	end,
+	[Enum.KeyCode.Two] = function()
+		CombatController.equipSlot(2)
+	end,
+	[Enum.KeyCode.Three] = function()
+		CombatController.equipSlot(3)
+	end,
+}
 
 function CombatController.init() end
 
 function CombatController.start()
 	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			-- gameProcessed can be true over decorative full-screen UI, so
+			-- only ignore clicks that actually hit a button.
+			if gameProcessed and clickHitsButton(input) then
+				return
+			end
+			CombatController.light()
+			return
+		end
 		if gameProcessed then
 			return
 		end
-		if
-			input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.KeyCode == Enum.KeyCode.ButtonR2
-		then
-			CombatController.light()
-		elseif input.KeyCode == Enum.KeyCode.E or input.KeyCode == Enum.KeyCode.ButtonX then
-			CombatController.heavy()
-		elseif input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonB then
-			CombatController.dodge()
-		elseif input.KeyCode == Enum.KeyCode.One then
-			CombatController.equipSlot(1)
-		elseif input.KeyCode == Enum.KeyCode.Two then
-			CombatController.equipSlot(2)
-		elseif input.KeyCode == Enum.KeyCode.Three then
-			CombatController.equipSlot(3)
+		local action = KEY_ACTIONS[input.KeyCode]
+		if action then
+			action()
 		end
 	end)
 
@@ -345,9 +380,10 @@ function CombatController.start()
 			ContextActionService:SetTitle(name, title)
 			ContextActionService:SetPosition(name, position)
 		end
-		bind("SmackLight", "SMACK", CombatController.light, UDim2.new(1, -170, 1, -160))
-		bind("SmackHeavy", "HEAVY", CombatController.heavy, UDim2.new(1, -250, 1, -110))
-		bind("SmackDodge", "DODGE", CombatController.dodge, UDim2.new(1, -170, 1, -240))
+		bind("SmackLight", "SMACK", CombatController.light, UDim2.new(1, -170, 1, -170))
+		bind("SmackHeavy", "HEAVY", CombatController.heavy, UDim2.new(1, -260, 1, -120))
+		bind("SmackUpper", "UPPER", CombatController.uppercut, UDim2.new(1, -250, 1, -215))
+		bind("SmackDodge", "DODGE", CombatController.dodge, UDim2.new(1, -165, 1, -260))
 	end
 
 	Remotes.Knockback.OnClientEvent:Connect(onKnockback)
@@ -356,6 +392,7 @@ function CombatController.start()
 	-- Reset local cooldowns when a new fight starts.
 	Remotes.FightStart.OnClientEvent:Connect(function()
 		ClientState.heavyReadyAt = 0
+		ClientState.uppercutReadyAt = 0
 		ClientState.dodgeReadyAt = 0
 		ClientState.stunnedUntil = 0
 		ClientState.busyUntil = 0

@@ -3,6 +3,7 @@
 
 local controllers = {
 	require(script.Parent:WaitForChild("FxController")),
+	require(script.Parent:WaitForChild("EnemyVisuals")),
 	require(script.Parent:WaitForChild("HudController")),
 	require(script.Parent:WaitForChild("IntroController")),
 	require(script.Parent:WaitForChild("CombatController")),
